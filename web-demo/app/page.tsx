@@ -3,19 +3,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   runAgenticLoop, realComplete, PHASE_META, AGENT_META,
-  type LoopSnapshot, type Phase, type AgentRole, type Budget,
+  type LoopSnapshot, type Phase, type AgentRole, type RunOptions,
 } from "@/lib/aarop";
 import ThemeToggle from "@/components/ThemeToggle";
 
 const LOOP_PHASES: Phase[] = ["perceive", "plan", "act", "observe", "reflect", "adapt"];
 const AGENTS: AgentRole[] = ["orchestrator", "researcher", "coder", "analyst", "verifier", "memory"];
 
-const SCENARIOS = [
-  { id: "compute", label: "🧮 Compute", obj: "calculate (15 + 5) * 3", opts: {} },
-  { id: "research", label: "📚 Research + synthesize (multi-agent)", obj: "research the agentic loop and rag and explain", opts: {} },
-  { id: "design", label: "🏗️ Design task (multi-agent)", obj: "design a system using temporal and vllm and pgvector", opts: {} },
-  { id: "failure", label: "💥 Failure → retry → escalate", obj: "calculate 42 / 6", opts: { injectFailure: true } },
-  { id: "budget", label: "⛔ Budget exhaustion → escalate", obj: "research rag and temporal and vllm and pgvector and react", opts: { budget: { maxSteps: 2, maxCostUsd: 0.5, maxSeconds: 30 } as Budget } },
+type Scenario = { id: string; label: string; obj: string; opts: RunOptions };
+
+const SCENARIOS: Scenario[] = [
+  { id: "compute", label: "Compute", obj: "calculate (15 + 5) * 3", opts: {} },
+  { id: "research", label: "Research + synthesize (multi-agent)", obj: "research the agentic loop and rag and explain", opts: {} },
+  { id: "design", label: "Design task (multi-agent)", obj: "design a system using temporal and vllm and pgvector", opts: {} },
+  { id: "failure", label: "Failure -> retry -> escalate", obj: "calculate 42 / 6", opts: { injectFailure: true } },
+  { id: "budget", label: "Budget exhaustion -> escalate", obj: "research rag and temporal and vllm and pgvector and react", opts: { budget: { maxSteps: 2, maxCostUsd: 0.5, maxSeconds: 30 } } },
 ];
 
 export default function Page() {
@@ -27,20 +29,20 @@ export default function Page() {
   const [llmOut, setLlmOut] = useState<string | null>(null);
   const traceRef = useRef<HTMLDivElement>(null);
 
-  const run = useCallback(async (obj: string, opts: any = {}) => {
+  const run = useCallback(async (obj: string, opts: RunOptions = {}) => {
     if (!obj.trim() || running) return;
     setRunning(true); setSnap(null); setLlmOut(null);
     const gen = runAgenticLoop(obj.trim(), opts);
     let finalSnap: LoopSnapshot | null = null;
-    for (const sres of gen) { finalSnap = sres; setSnap({ ...sres, events: [...sres.events] }); await new Promise((r) => setTimeout(r, 560)); }
+    for (const sres of gen) { finalSnap = sres; setSnap(sres); await new Promise((r) => setTimeout(r, 420)); }
 
     // optional real-LLM narration of the result
     if (useRealLLM && apiKey.trim() && finalSnap?.result) {
       try {
-        setLlmOut("calling LLM…");
+        setLlmOut("Calling the model...");
         const { text } = await realComplete(`In one sentence, explain this agent result to a visitor: "${finalSnap.result}"`, apiKey.trim());
         setLlmOut(text);
-      } catch (e) { setLlmOut("⚠️ " + (e as Error).message); }
+      } catch (e) { setLlmOut("Error: " + (e as Error).message); }
     }
     setRunning(false);
   }, [running, useRealLLM, apiKey]);
@@ -57,7 +59,9 @@ export default function Page() {
     if (!snap) return;
     const blob = new Blob([JSON.stringify({ objective: snap.objective, runId: snap.runId, events: snap.events, result: snap.result }, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = `aarop-trace-${snap.runId}.json`; a.click();
+    const url = URL.createObjectURL(blob);
+    a.href = url; a.download = `aarop-trace-${snap.runId}.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -81,7 +85,7 @@ export default function Page() {
         <div className="nav-actions">
           <a className="nav-link" href="https://github.com/devtechedge/aarop" target="_blank" rel="noreferrer">GitHub</a>
           <ThemeToggle />
-          <button className="cta-sm" onClick={() => run(objective)}>Run the demo ▶</button>
+          <button type="button" className="cta-sm" onClick={() => run(objective)} disabled={running}>{running ? "Running..." : "Run demo"}</button>
         </div>
       </div>
     </nav>
@@ -99,8 +103,8 @@ export default function Page() {
           Built by <b>Devayan Mandal</b> · <a href="https://github.com/devtechedge/aarop" target="_blank" rel="noreferrer">github.com/devtechedge/aarop</a>
         </p>
         <div className="hero-ctas">
-          <button className="btn" onClick={() => run(objective)} disabled={running}>{running ? "Running…" : "Run the demo ▶"}</button>
-          <a className="btn ghost" href="https://github.com/devtechedge/aarop" target="_blank" rel="noreferrer">View source →</a>
+          <button type="button" className="btn" onClick={() => run(objective)} disabled={running}>{running ? "Running..." : "Run demo"}</button>
+          <a className="btn ghost" href="https://github.com/devtechedge/aarop" target="_blank" rel="noreferrer">View source</a>
         </div>
       </header>
       <section className="section">
@@ -110,11 +114,11 @@ export default function Page() {
             data-testid="objective-input"
             value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="Enter an objective…"
             onKeyDown={(e) => e.key === "Enter" && run(objective)} disabled={running} />
-          <button className="btn" data-testid="run-agent" onClick={() => run(objective)} disabled={running}>{running ? "Running…" : "Run Agent ▶"}</button>
+          <button type="button" className="btn" data-testid="run-agent" onClick={() => run(objective)} disabled={running}>{running ? "Running..." : "Run Agent"}</button>
         </div>
         <div className="examples">
           {SCENARIOS.map((s) => (
-            <span key={s.id} className="chip" data-testid={`scenario-${s.id}`} onClick={() => { setObjective(s.obj); run(s.obj, s.opts); }}>{s.label}</span>
+            <button key={s.id} type="button" className="chip" data-testid={`scenario-${s.id}`} disabled={running} onClick={() => { setObjective(s.obj); run(s.obj, s.opts); }}>{s.label}</button>
           ))}
         </div>
 
@@ -138,7 +142,7 @@ export default function Page() {
 
         <div className="grid">
           <div className="panel">
-            <div className="ph-row"><h3>Execution Trace (replayable)</h3>{snap && <button className="mini" onClick={exportTrace}>⬇ Export JSON</button>}</div>
+            <div className="ph-row"><h3>Execution Trace (replayable)</h3>{snap && <button type="button" className="mini" onClick={exportTrace}>Export JSON</button>}</div>
             <div className="trace" ref={traceRef} data-testid="execution-trace">
               {(snap?.events ?? []).map((e, i) => (
                 <div className="row" key={i}>
@@ -164,7 +168,7 @@ export default function Page() {
             {terminal && (
               <div className="result" data-testid="loop-result">
                 <span className="badge" style={{ background: phase === "done" ? "rgba(16,185,129,0.15)" : "rgba(245,158,11,0.15)", color: phase === "done" ? "var(--green)" : "var(--amber)" }}>
-                  {phase === "done" ? "✓ VERIFIED & COMMITTED" : "⚠ ESCALATED TO HUMAN"}
+                  {phase === "done" ? "VERIFIED & COMMITTED" : "ESCALATED TO HUMAN"}
                 </span>
                 <div className="answer">{snap?.result ?? "Recovery exhausted - handed off for human review (bounded autonomy)."}</div>
               </div>
@@ -173,7 +177,7 @@ export default function Page() {
             {/* real-LLM toggle */}
             <div className="llm">
               <label className="llm-toggle"><input type="checkbox" checked={useRealLLM} onChange={(e) => setUseRealLLM(e.target.checked)} /> Use a real LLM (bring your own OpenAI key)</label>
-              {useRealLLM && <input className="key" type="password" placeholder="sk-… (kept in your browser only)" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />}
+              {useRealLLM && <input className="key" type="password" autoComplete="off" spellCheck={false} placeholder="sk-... (kept in your browser only)" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />}
               {llmOut && <div className="llm-out"><b>LLM narration:</b> {llmOut}</div>}
               {useRealLLM && <div className="note">Your key never leaves the browser - it calls OpenAI directly from your machine for one narration step only.</div>}
             </div>
@@ -198,7 +202,7 @@ export default function Page() {
       </section>
       <section className="section" data-testid="architecture">
         <h2 className="sh">3 · System Architecture</h2>
-        <p className="sp">Production reference stack - every demo component maps to a real backend.</p>
+        <p className="sp">Production reference stack for the Python core. The browser demo mirrors the loop, not the infrastructure.</p>
         <div className="panel arch">
           <svg viewBox="0 0 760 360" width="100%" style={{ maxWidth: 760 }} xmlns="http://www.w3.org/2000/svg" fontFamily="ui-sans-serif, system-ui" fontSize="13">
             <rect x="180" y="10" width="400" height="40" rx="9" fill="#1e1b4b" stroke="#6366f1"/>
@@ -237,7 +241,7 @@ export default function Page() {
             ["Self-Verification", "A critic agent scores every result against acceptance criteria before commit."],
             ["Multi-Agent", "Orchestrator delegates to Researcher / Coder / Analyst / Verifier / Memory agents."],
             ["Observability", "Structured, replayable trace per run - exportable as JSON."],
-            ["Tested Core", "24 tests, 99% coverage on the Python core; CI runs Python 3.10–3.12 plus web unit, typecheck, and Playwright smokes."],
+            ["Tested Core", "Pytest suite at 99% coverage on the Python core; CI runs Python 3.10-3.12 plus web unit tests, typecheck, production build, and Playwright smokes."],
           ].map(([t, d]) => (
             <div key={t} className="card"><h4>{t}</h4><p>{d}</p></div>
           ))}
@@ -248,7 +252,7 @@ export default function Page() {
         <div><a href="https://github.com/devtechedge/aarop" target="_blank" rel="noreferrer">Source &amp; Architecture →</a></div>
         <p className="disclaimer">
           This demo runs the full agentic-loop & multi-agent logic <b>entirely in your browser</b> with a deterministic mock provider - instant, free, always online.
-          The production reference stack (Temporal, vLLM, pgvector, OpenTelemetry, Kubernetes) and the 99%-tested Python core are in the repository. © 2026 Devayan Mandal.
+          The production reference stack (Temporal, vLLM, pgvector, OpenTelemetry, Kubernetes) and the tested Python core are in the repository. © 2026 Devayan Mandal.
         </p>
       </footer>
     </div>

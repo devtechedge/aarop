@@ -124,6 +124,7 @@ a { color: var(--primary); text-decoration: none; }
   display: inline-flex; align-items: center; justify-content: center; transition: all 0.2s ease;
 }
 .theme-toggle:hover { border-color: var(--primary); transform: translateY(-1px); }
+.theme-toggle svg { display: block; }
 
 .cta-sm {
   background: var(--primary); color: var(--on-primary); font-weight: 600; font-size: var(--fs-sm);
@@ -182,9 +183,12 @@ h1.title {
 .examples { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 .chip {
   background: var(--surface); border: 1px solid var(--border); color: var(--text-muted);
-  padding: 7px 13px; border-radius: 999px; font-size: var(--fs-sm); cursor: pointer; transition: all 0.18s ease;
+  padding: 7px 13px; border-radius: 999px; font-size: var(--fs-sm); font-family: var(--font);
+  cursor: pointer; transition: all 0.18s ease;
 }
 .chip:hover { border-color: var(--primary); color: var(--text); background: var(--primary-soft); }
+.chip:disabled { opacity: 0.5; cursor: not-allowed; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 /* ---------- loop ribbon ---------- */
 .ribbon { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 30px 0 10px; }

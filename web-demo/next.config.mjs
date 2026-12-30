@@ -1,17 +1,16 @@
-/** @type {import('next').NextConfig} */
-// Keep useful security headers. CSP omitted: Next.js `next dev` (Playwright webServer)
-// needs eval/HMR websockets; a strict CSP broke client hydration and e2e.
-const securityHeaders = [
-  { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "X-Frame-Options", value: "DENY" },
-  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
-];
+import { buildSecurityHeaders } from "./security-headers.mjs";
 
+const isDev = process.env.NODE_ENV !== "production";
+
+/** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    // Vercel/Next already emits immutable Cache-Control on hashed /_next/static
+    // assets; adding a custom rule here triggers a Next build warning.
+    return [{ source: "/:path*", headers: buildSecurityHeaders({ isDev }) }];
   },
 };
+
 export default nextConfig;

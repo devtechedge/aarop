@@ -42,7 +42,7 @@ A sky→dusk design language with **light / dark themes** (system-aware, with a 
 
 ## 🧱 Tech
 
-Next.js 14 (App Router) · React 18 · TypeScript · zero runtime dependencies beyond React/Next.
+Next.js 16 (App Router) · React 19 · TypeScript · zero runtime dependencies beyond React/Next.
 
 ---
 Built by **Devayan Mandal** · © 2026 · [github.com/devtechedge](https://github.com/devtechedge)
