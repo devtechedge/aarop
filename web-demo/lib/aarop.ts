@@ -70,27 +70,111 @@ function mockComplete(prompt: string): { text: string; cost: number } {
 export async function realComplete(
   prompt: string, apiKey: string
 ): Promise<{ text: string; cost: number }> {
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({
-      model: "gpt-4o-mini",
-      messages: [{ role: "user", content: prompt }],
-      max_tokens: 120,
-    }),
-  });
+  const key = apiKey.trim();
+  if (!key) throw new Error("API key required");
+  if (prompt.length > 4000) throw new Error("Prompt too long");
+  let res: Response;
+  try {
+    res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 120,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === "TimeoutError") throw new Error("LLM request timed out");
+    throw new Error("LLM request failed");
+  }
   if (!res.ok) throw new Error(`LLM error ${res.status}`);
-  const data = await res.json();
-  const text = data.choices?.[0]?.message?.content ?? "(no content)";
-  const tok = data.usage?.total_tokens ?? 200;
+  const data: unknown = await res.json();
+  const payload = (data ?? {}) as {
+    choices?: Array<{ message?: { content?: unknown } }>;
+    usage?: { total_tokens?: unknown };
+  };
+  const content = payload.choices?.[0]?.message?.content;
+  const text = typeof content === "string" && content.trim() ? content.trim() : "(no content)";
+  const tok = typeof payload.usage?.total_tokens === "number" ? payload.usage.total_tokens : 200;
   return { text, cost: +((tok / 1000) * 0.00015).toFixed(6) };
 }
 
 // ---------- tools (validated, sandboxed) ----------
+const MAX_CALC_LEN = 128;
+const MAX_CALC_RESULT = 1e12;
+
+/** Recursive-descent arithmetic parser. No eval, no Function constructor. */
 export function safeCalc(expr: string): number {
-  if (!/^[0-9+\-*/(). ]+$/.test(expr)) throw new Error("unsafe expression");
-  // eslint-disable-next-line no-new-func
-  return Function(`"use strict"; return (${expr});`)() as number;
+  const src = expr.trim();
+  if (!src || src.length > MAX_CALC_LEN || !/^[0-9+\-*/(). ]+$/.test(src)) {
+    throw new Error("unsafe expression");
+  }
+  let pos = 0;
+  const skip = () => {
+    while (src[pos] === " ") pos++;
+  };
+  const parsePrimary = (): number => {
+    skip();
+    if (src[pos] === "(") {
+      pos++;
+      const value = parseExpr();
+      skip();
+      if (src[pos] !== ")") throw new Error("unbalanced parentheses");
+      pos++;
+      return value;
+    }
+    const start = pos;
+    while (pos < src.length && /[0-9.]/.test(src[pos])) pos++;
+    if (start === pos) throw new Error("unsafe expression");
+    const raw = src.slice(start, pos);
+    if (!/^(?:\d+\.?\d*|\.\d+)$/.test(raw)) throw new Error("unsafe expression");
+    return Number(raw);
+  };
+  const parseUnary = (): number => {
+    skip();
+    if (src[pos] === "+") {
+      pos++;
+      return parseUnary();
+    }
+    if (src[pos] === "-") {
+      pos++;
+      return -parseUnary();
+    }
+    return parsePrimary();
+  };
+  const parseTerm = (): number => {
+    let value = parseUnary();
+    for (;;) {
+      skip();
+      const op = src[pos];
+      if (op !== "*" && op !== "/") break;
+      pos++;
+      const rhs = parseUnary();
+      if (op === "/" && rhs === 0) throw new Error("division by zero");
+      value = op === "*" ? value * rhs : value / rhs;
+    }
+    return value;
+  };
+  const parseExpr = (): number => {
+    let value = parseTerm();
+    for (;;) {
+      skip();
+      const op = src[pos];
+      if (op !== "+" && op !== "-") break;
+      pos++;
+      const rhs = parseTerm();
+      value = op === "+" ? value + rhs : value - rhs;
+    }
+    return value;
+  };
+  const value = parseExpr();
+  skip();
+  if (pos !== src.length) throw new Error("unsafe expression");
+  if (!Number.isFinite(value)) throw new Error("non-finite result");
+  if (Math.abs(value) > MAX_CALC_RESULT) throw new Error("result too large");
+  return value;
 }
 
 const KB: Record<string, string> = {
@@ -172,18 +256,47 @@ export function verify(completed: LoopSnapshot["completed"]) {
   };
 }
 
-const uid = () => Math.random().toString(36).slice(2, 10);
+const uid = () => {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+};
 
 export interface RunOptions {
   budget?: Budget;
   injectFailure?: boolean;   // demonstrate retry / circuit-breaker / escalate
 }
 
+export function normalizeBudget(budget?: Partial<Budget>): Budget {
+  const num = (value: unknown, fallback: number): number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
+  return {
+    maxSteps: Math.floor(num(budget?.maxSteps, 8)),
+    maxCostUsd: num(budget?.maxCostUsd, 0.5),
+    maxSeconds: num(budget?.maxSeconds, 30),
+  };
+}
+
+function cloneSnapshot(s: LoopSnapshot): LoopSnapshot {
+  return {
+    ...s,
+    plan: s.plan.map((t) => ({ ...t, args: { ...t.args } })),
+    completed: s.completed.map((c) => ({
+      ...c,
+      task: { ...c.task, args: { ...c.task.args } },
+      result: "result" in c.result ? { result: c.result.result } : { error: c.result.error },
+    })),
+    events: s.events.map((e) => ({ ...e })),
+    history: s.history.map((h) => ({ ...h })),
+    activeAgents: [...s.activeAgents],
+  };
+}
+
 export function* runAgenticLoop(
   objective: string,
   opts: RunOptions = {}
 ): Generator<LoopSnapshot, LoopSnapshot, void> {
-  const budget = opts.budget ?? { maxSteps: 8, maxCostUsd: 0.5, maxSeconds: 30 };
+  const budget = normalizeBudget(opts.budget);
   const start = Date.now();
   const s: LoopSnapshot = {
     runId: uid(), objective, phase: "perceive", steps: 0, costUsd: 0,
@@ -209,13 +322,13 @@ export function* runAgenticLoop(
   };
 
   emit("loop_start", { agent: "orchestrator", detail: objective });
-  yield { ...s };
+  yield cloneSnapshot(s);
 
   let retryCount = 0;
 
   while (!["done", "failed", "escalated"].includes(s.phase)) {
     const over = budgetExceeded();
-    if (over && s.phase !== "reflect") { transition("escalated", `budget: ${over}`); yield { ...s }; break; }
+    if (over && s.phase !== "reflect") { transition("escalated", `budget: ${over}`); yield cloneSnapshot(s); break; }
 
     switch (s.phase) {
       case "perceive": {
@@ -238,7 +351,10 @@ export function* runAgenticLoop(
       }
       case "act": {
         s.steps += 1;
-        const task = s.plan[0] ?? { tool: "noop", agent: "orchestrator", args: {}, label: "noop" };
+        // completed.length is the task cursor: failed tasks stay put and retry,
+        // successful tasks advance to the next planned task.
+        const planned = s.plan[s.completed.length] ?? { tool: "noop", agent: "orchestrator" as AgentRole, args: {}, label: "noop" };
+        const task: Task = { ...planned, args: { ...planned.args } };
         s.activeAgents = ["orchestrator", task.agent];
 
         // resolve synthesize inputs from prior successful results
@@ -269,8 +385,8 @@ export function* runAgenticLoop(
       }
       case "observe": {
         const last = s.completed[s.completed.length - 1]?.result;
-        const lastEvent = s.events[s.events.length - 1];
-        const anomaly = lastEvent?.event === "circuit_breaker" || !last || "error" in (last as object);
+        const lastTool = [...s.events].reverse().find((e) => e.event === "tool_call");
+        const anomaly = lastTool?.ok === false || !last || "error" in (last as object);
         emit("observe", { agent: "orchestrator", detail: anomaly ? "anomaly detected - entering recovery" : "result captured cleanly" });
         if (anomaly && retryCount >= 3) { transition("escalated", "circuit open - human-in-the-loop"); break; }
         transition(anomaly ? "adapt" : "reflect");
@@ -285,6 +401,7 @@ export function* runAgenticLoop(
         emit("verify", { agent: "verifier", detail: `accepted=${v.accepted} confidence=${v.confidence} (${v.reason})` });
         if (v.accepted) {
           s.result = v.answer;
+          s.activeAgents = ["orchestrator", "verifier", "memory"];
           emit("memory_commit", { agent: "memory", detail: "result committed to episodic memory" });
           transition("done", `confidence ${v.confidence}`);
         } else transition("adapt", v.reason);
@@ -299,15 +416,15 @@ export function* runAgenticLoop(
         break;
       }
     }
-    yield { ...s };
+    yield cloneSnapshot(s);
   }
 
   emit("loop_complete", {
     agent: "orchestrator",
     detail: `phase=${s.phase} steps=${s.steps} cost=$${s.costUsd.toFixed(4)} confidence=${s.confidence}`,
   });
-  yield { ...s };
-  return { ...s };
+  yield cloneSnapshot(s);
+  return cloneSnapshot(s);
 }
 
 export const PHASE_META: Record<Phase, { label: string; color: string; desc: string }> = {

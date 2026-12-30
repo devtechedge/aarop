@@ -1,7 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  normalizeBudget,
   plan,
+  realComplete,
   runAgenticLoop,
   safeCalc,
   verify,
@@ -18,12 +20,32 @@ describe("safeCalc", () => {
   it("evaluates a charset-allowed expression", () => {
     assert.equal(safeCalc("21*2 + 8"), 50);
     assert.equal(safeCalc("(15 + 5) * 3"), 60);
+    assert.equal(safeCalc("-2.5 * 4 + 1"), -9);
+    assert.equal(safeCalc("2*-3 + 10/4"), -3.5);
   });
 
   it("rejects unsafe expressions", () => {
     assert.throws(() => safeCalc("__import__('os')"), /unsafe expression/);
     assert.throws(() => safeCalc("process.exit(1)"), /unsafe expression/);
     assert.throws(() => safeCalc(""), /unsafe expression/);
+    assert.throws(() => safeCalc("1e3"), /unsafe expression/);
+    assert.throws(() => safeCalc("2(3)"), /unsafe expression/);
+    assert.throws(() => safeCalc("(1+2"), /unbalanced parentheses/);
+  });
+
+  it("rejects division by zero and oversized results", () => {
+    assert.throws(() => safeCalc("1/0"), /division by zero/);
+    assert.throws(() => safeCalc("9".repeat(120)), /result too large|unsafe expression/);
+  });
+});
+
+describe("normalizeBudget", () => {
+  it("replaces invalid budget values with safe defaults", () => {
+    assert.deepEqual(normalizeBudget({ maxSteps: -1, maxCostUsd: Number.NaN, maxSeconds: 0 }), {
+      maxSteps: 8,
+      maxCostUsd: 0.5,
+      maxSeconds: 0,
+    });
   });
 });
 
@@ -82,5 +104,66 @@ describe("runAgenticLoop", () => {
       budget: { maxSteps: 1, maxCostUsd: 0.5, maxSeconds: 30 },
     });
     assert.equal(snap.phase, "escalated");
+  });
+
+  it("advances through every planned task before synthesizing", () => {
+    const snap = drain("research the agentic loop and rag and explain");
+    assert.equal(snap.phase, "done");
+    assert.equal(snap.plan.length, 3);
+    assert.equal(snap.completed.length, 3);
+    assert.deepEqual(
+      snap.completed.map((c) => c.task.tool),
+      ["kb_lookup", "kb_lookup", "synthesize"],
+    );
+    assert.match(snap.result ?? "", /Perceive/);
+    assert.match(snap.result ?? "", /Retrieval-Augmented/);
+  });
+
+  it("yields isolated snapshots that cannot mutate the run", () => {
+    const snapshots = [...runAgenticLoop("calculate 2+2")];
+    snapshots[0].events.push({ ts: 0, event: "tampered" });
+    snapshots[0].plan.push({ tool: "x", agent: "coder", args: {}, label: "x" });
+    const final = snapshots[snapshots.length - 1];
+    assert.equal(final.phase, "done");
+    assert.ok(!final.events.some((e) => e.event === "tampered"));
+  });
+});
+
+describe("realComplete", () => {
+  it("parses a valid provider response and sends a bounded request", async () => {
+    const originalFetch = globalThis.fetch;
+    let seenUrl = "";
+    let seenInit: RequestInit | undefined;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      seenUrl = String(url);
+      seenInit = init;
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: " narration " } }], usage: { total_tokens: 100 } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+    try {
+      const out = await realComplete("summarize", " sk-test ");
+      assert.equal(out.text, "narration");
+      assert.equal(seenUrl, "https://api.openai.com/v1/chat/completions");
+      assert.equal(new Headers(seenInit?.headers).get("authorization"), "Bearer sk-test");
+      assert.ok(seenInit?.signal);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("rejects missing keys and non-OK responses without leaking the key", async () => {
+    await assert.rejects(() => realComplete("hi", "   "), /API key required/);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("provider secret details", { status: 401 })) as typeof fetch;
+    try {
+      await assert.rejects(
+        () => realComplete("hi", "sk-secret"),
+        (err: Error) => err.message === "LLM error 401" && !err.message.includes("sk-secret"),
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
