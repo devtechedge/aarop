@@ -6,18 +6,18 @@
   <a href="https://aarop.vercel.app/"><img alt="live demo" src="https://img.shields.io/badge/live%20demo-online-brightgreen"></a>
   <a href="https://github.com/devtechedge/aarop/actions"><img alt="ci" src="https://github.com/devtechedge/aarop/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-blue">
-  <img alt="next" src="https://img.shields.io/badge/Next.js-14-black">
-  <img alt="tests" src="https://img.shields.io/badge/tests-24%20passing-brightgreen">
-  <img alt="coverage" src="https://img.shields.io/badge/coverage-99%25-brightgreen">
+  <img alt="next" src="https://img.shields.io/badge/Next.js-16-black">
+  <img alt="tests" src="https://img.shields.io/badge/tests-35%20Python%20%2B%2019%20web-brightgreen">
+  <img alt="coverage" src="https://img.shields.io/badge/coverage-97%25-brightgreen">
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-MIT-black"></a>
 </p>
 
 ### 🌐 [**▶ Try the Live Demo →**](https://aarop.vercel.app/)
 Watch an objective flow through the full agentic loop in real time - no install, no API keys, no sign-up.
 
-> **Live demo status:** 100% client-side TypeScript port with a deterministic mock provider - always online on Vercel. The Python `core/` engine runs offline with the same loop semantics (24 tests, 99% coverage).
+> **Live demo status:** 100% client-side TypeScript port with a deterministic mock provider - always online on Vercel. The Python `core/` engine runs offline with the same loop semantics (35 tests, 97% coverage).
 
-**Built by [Devayan Mandal](https://github.com/devtechedge)** - AI / ML Engineer.
+**Built by [Devayan Mandal](https://github.com/devtechedge).**
 
 ---
 
@@ -37,7 +37,7 @@ Watch an objective flow through the full agentic loop in real time - no install,
 
 | Path | What it is | Role |
 |---|---|---|
-| **[`core/`](core/)** | The Python reference engine - the agentic loop, agents, tool registry, memory, model router, observability. **24 tests, 99% coverage. Runs offline, no API keys.** | **Canonical** |
+| **[`core/`](core/)** | The Python reference engine - the agentic loop, agents, tool registry, memory, model router, observability. **35 tests, 97% coverage. Runs offline, no API keys.** | **Canonical** |
 | **[`web-demo/`](web-demo/)** | A **Next.js live demo** ([aarop.vercel.app](https://aarop.vercel.app/)) that animates the full agentic loop in the browser. | Derived port |
 | **[`docs/AAROP_Case_Study.pdf`](docs/AAROP_Case_Study.pdf)** | A polished 4-page case study (problem → architecture → results → ADRs). | |
 | **[`core/docs/ARCHITECTURE.md`](core/docs/ARCHITECTURE.md)** | C4 diagrams, production reference stack, and 5 ADRs. | |
@@ -85,7 +85,7 @@ Every phase transition emits a structured trace event, so any run is fully recon
 
 ```
 aarop/
-├── core/                       # Python reference engine (runs offline, 99% tested)
+├── core/                       # Python reference engine (runs offline, 97% tested)
 │   ├── src/aarop/
 │   │   ├── core/loop.py        # agentic loop state machine + Budget guardrails
 │   │   ├── agents/agents.py    # Planner · Actor · Verifier (critic)
@@ -96,7 +96,7 @@ aarop/
 │   ├── examples/run_demo.py
 │   ├── tests/test_loop.py
 │   └── docs/                   # ARCHITECTURE.md, PROJECT_SPEC.md
-├── web-demo/                   # Next.js 14 live demo (Vercel) - derived port
+├── web-demo/                   # Next.js 16 live demo (Vercel) - derived port
 │   ├── app/
 │   ├── lib/aarop.ts            # TS port of the loop + demo-only extras + node:test helpers
 │   ├── e2e/                    # Playwright Chromium smokes
@@ -116,7 +116,7 @@ aarop/
 cd core
 pip install -e ".[dev]"
 python examples/run_demo.py --objective "calculate 21*2 + 8" --verbose
-pytest --cov=aarop          # 24 passed · 99% coverage
+pytest --cov=aarop          # 35 passed · 97% coverage
 ```
 
 **Live demo (Next.js):**
@@ -136,7 +136,8 @@ npm run dev                 # http://localhost:3000
 - **Resilient tooling** - schema-validated, permission-scoped, retries + circuit breaker + audit log
 - **Cost-aware model routing** - cloud + self-hosted, pluggable
 - **Observability** - structured trace per run (OpenTelemetry-shaped)
-- **99% test coverage** on core orchestration; CI across Python 3.10–3.12, plus web unit tests, `tsc --noEmit`, and Playwright smokes
+- **Bounded, eval-free calculators** - Python AST evaluator and TypeScript recursive-descent parser, with division-by-zero and overflow guards
+- **97% test coverage** on core orchestration; CI across Python 3.10-3.12, plus web unit tests, `tsc --noEmit`, production build, and Playwright smokes
 
 See **[`core/docs/ARCHITECTURE.md`](core/docs/ARCHITECTURE.md)** for C4 diagrams, the production reference stack (Temporal, FastAPI, pgvector, vLLM, Kubernetes, OpenTelemetry), and **5 Architecture Decision Records**.
 
@@ -152,7 +153,7 @@ Threat model for both surfaces: **[`SECURITY.md`](SECURITY.md)**.
 - [ ] Persistent memory backend (pgvector / Qdrant) + cross-encoder reranker
 - [ ] Durable workflow execution via Temporal
 - [ ] OpenTelemetry exporter + Grafana dashboards
-- [ ] "Bring your own API key" toggle in the live demo
+- [x] "Bring your own API key" toggle in the live demo (browser-only OpenAI narration)
 
 ## Contributing
 

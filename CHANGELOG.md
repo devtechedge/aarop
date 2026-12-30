@@ -3,6 +3,26 @@
 All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.5.0] - 2026-12-31
+
+### Fixed
+- Multi-step plans now advance through every planned task in both engines before verification (the browser port previously repeated task 0 and skipped synthesis).
+- `CircuitBreaker` cooldown now uses a monotonic clock with `>=` so `cooldown=0` is immediately half-open (fixes the Windows flake).
+- Calculator evaluation no longer uses `eval()` in Python or the `Function` constructor in TypeScript; both use bounded AST/recursive-descent parsers with division-by-zero and overflow guards.
+- Loop snapshots are isolated copies, so UI state cannot mutate a run in progress.
+
+### Added
+- Production CSP plus HSTS, COOP, nosniff, frame deny, referrer, permissions and DNS-prefetch headers in `web-demo/next.config.mjs`, with a shared header builder and unit tests.
+- `poweredByHeader: false`; verified Vercel's automatic immutable cache on hashed `/_next/static` assets.
+- Theme toggle now reads the live DOM via `useSyncExternalStore` and uses SVG icons.
+- Research-scenario E2E and 390px overflow check; Playwright port isolation via `E2E_PORT`.
+- CI: production build, production dependency audit, docs-only `paths-ignore`, concurrency group, `ubuntu-24.04`.
+
+### Changed
+- Web demo on Next.js 16.5.3, React 19.3.1, TypeScript 5.9.3, Playwright 1.62.1.
+- Python suite 35 tests at 97% coverage; web unit suite 19 tests.
+- README, SECURITY.md and demo copy aligned with the actual stack and controls.
+
 ## [0.4.1] - 2026-09-06
 
 ### Added
