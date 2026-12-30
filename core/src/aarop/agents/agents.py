@@ -28,7 +28,6 @@ class Planner:
             expr = "".join(c for c in objective if c in "0123456789+-*/(). ")
             plan.append({"tool": "calculator", "args": {"expression": expr.strip() or "1+1"}})
         else:
-            term = objective.split()[0] if objective else "agentic loop"
             plan.append({"tool": "kb_lookup", "args": {"query": objective}})
         return plan, cost
 

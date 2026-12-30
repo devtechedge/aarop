@@ -8,11 +8,74 @@ input validation to demonstrate the contract enforcement.
 """
 from __future__ import annotations
 
+import ast
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from aarop.observability.tracing import emit_event
+
+_MAX_CALC_LEN = 128
+_MAX_CALC_RESULT = 1e12
+_MAX_EXPONENT = 100
+_ALLOWED_CHARS = set("0123456789+-*/(). ")
+_ALLOWED_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)
+_ALLOWED_UNARY = (ast.UAdd, ast.USub)
+
+
+def _eval_arithmetic_node(node: ast.AST) -> float:
+    if isinstance(node, ast.Expression):
+        return _eval_arithmetic_node(node.body)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise ValueError("unsafe expression")
+        return float(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, _ALLOWED_UNARY):
+        value = _eval_arithmetic_node(node.operand)
+        return value if isinstance(node.op, ast.UAdd) else -value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, _ALLOWED_BINOPS):
+        left = _eval_arithmetic_node(node.left)
+        right = _eval_arithmetic_node(node.right)
+        if isinstance(node.op, ast.Add):
+            out = left + right
+        elif isinstance(node.op, ast.Sub):
+            out = left - right
+        elif isinstance(node.op, ast.Mult):
+            out = left * right
+        elif isinstance(node.op, ast.Div):
+            if right == 0:
+                raise ValueError("division by zero")
+            out = left / right
+        else:
+            if abs(right) > _MAX_EXPONENT:
+                raise ValueError("exponent too large")
+            out = left**right
+        if not math.isfinite(out) or abs(out) > _MAX_CALC_RESULT:
+            raise ValueError("result out of range")
+        return out
+    raise ValueError("unsafe expression")
+
+
+def safe_eval_arithmetic(expr: str) -> int | float:
+    """Evaluate a bounded arithmetic expression without eval().
+
+    Only numeric literals, + - * / **, unary signs and parentheses are allowed.
+    Returns an int when the result is integral so JSON output stays clean.
+    """
+    if not isinstance(expr, str):
+        raise ValueError("unsafe expression")
+    text = expr.strip()
+    if not text or len(text) > _MAX_CALC_LEN or not set(text) <= _ALLOWED_CHARS:
+        raise ValueError("unsafe expression")
+    try:
+        tree = ast.parse(text, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError("unsafe expression") from exc
+    result = _eval_arithmetic_node(tree)
+    if not math.isfinite(result) or abs(result) > _MAX_CALC_RESULT:
+        raise ValueError("result out of range")
+    return int(result) if result.is_integer() else result
 
 
 @dataclass
@@ -26,16 +89,17 @@ class ToolSpec:
 
 
 class CircuitBreaker:
-    def __init__(self, threshold: int = 3, cooldown: float = 5.0):
+    def __init__(self, threshold: int = 3, cooldown: float = 5.0, clock: Callable[[], float] = time.monotonic):
         self.threshold = threshold
         self.cooldown = cooldown
+        self._clock = clock
         self._failures: dict[str, int] = {}
         self._opened_at: dict[str, float] = {}
 
     def allow(self, name: str) -> bool:
         if self._failures.get(name, 0) < self.threshold:
             return True
-        if time.time() - self._opened_at.get(name, 0) > self.cooldown:
+        if self._clock() - self._opened_at.get(name, 0.0) >= self.cooldown:
             self._failures[name] = 0  # half-open: allow a probe
             return True
         return False
@@ -45,7 +109,7 @@ class CircuitBreaker:
             self._failures[name] = 0
         else:
             self._failures[name] = self._failures.get(name, 0) + 1
-            self._opened_at[name] = time.time()
+            self._opened_at[name] = self._clock()
 
 
 class ToolRegistry:
@@ -100,11 +164,8 @@ def default_registry() -> ToolRegistry:
     """A small set of safe, offline demo tools."""
     reg = ToolRegistry()
 
-    def calc(args: dict[str, Any]) -> float:
-        expr = str(args["expression"])
-        if not set(expr) <= set("0123456789+-*/(). "):
-            raise ValueError("unsafe expression")
-        return eval(expr, {"__builtins__": {}}, {})  # noqa: S307 - sandboxed charset
+    def calc(args: dict[str, Any]) -> int | float:
+        return safe_eval_arithmetic(str(args["expression"]))
 
     def kb_lookup(args: dict[str, Any]) -> str:
         kb = {

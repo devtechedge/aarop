@@ -16,7 +16,13 @@ from aarop.observability.tracing import (
     span,
 )
 from aarop.routing.model_router import ModelRouter
-from aarop.tools.registry import CircuitBreaker, ToolRegistry, ToolSpec, default_registry
+from aarop.tools.registry import (
+    CircuitBreaker,
+    ToolRegistry,
+    ToolSpec,
+    default_registry,
+    safe_eval_arithmetic,
+)
 
 
 def build(budget=None):
@@ -109,6 +115,68 @@ def test_tool_validation_rejects_missing_args():
 def test_calculator_evaluates_expression():
     out = default_registry().call("calculator", {"expression": "21*2 + 8"})
     assert out["result"] == 50
+
+
+def test_safe_eval_arithmetic_supports_precedence_and_power():
+    assert safe_eval_arithmetic("(15 + 5) * 3") == 60
+    assert safe_eval_arithmetic("2**3 + 1") == 9
+    assert safe_eval_arithmetic("-2.5 * 4") == -10
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "__import__('os')",
+        "1/0",
+        "2**1000",
+        "9" * 200,
+        "abs(1)",
+        "1e3",
+        "2(3)",
+        "",
+    ],
+)
+def test_safe_eval_arithmetic_rejects_code_and_overflow(expression):
+    with pytest.raises(ValueError):
+        safe_eval_arithmetic(expression)
+
+
+def test_loop_consumes_a_multi_task_plan_before_verifying():
+    class TwoStepPlanner:
+        def plan(self, objective, context):
+            return (
+                [
+                    {"tool": "calculator", "args": {"expression": "2+2"}},
+                    {"tool": "calculator", "args": {"expression": "3*3"}},
+                ],
+                0.0,
+            )
+
+    router = ModelRouter()
+    loop = AgenticLoop(
+        planner=TwoStepPlanner(),
+        actor=Actor(default_registry(), router),
+        verifier=Verifier(router),
+        memory=MemoryService(),
+        budget=Budget(max_steps=5),
+    )
+    state = loop.run("calculate two things")
+    assert state.phase == Phase.DONE
+    assert state.steps == 2
+    assert len(state.scratchpad) == 2
+    assert state.result == "9"
+    assert sum(1 for h in state.history if h["to"] == "act") == 2
+
+
+def test_circuit_breaker_waits_for_cooldown_deterministically():
+    now = [100.0]
+    breaker = CircuitBreaker(threshold=1, cooldown=5.0, clock=lambda: now[0])
+    breaker.record("x", ok=False)
+    assert breaker.allow("x") is False
+    now[0] = 104.9
+    assert breaker.allow("x") is False
+    now[0] = 105.0
+    assert breaker.allow("x") is True
 
 
 def test_unknown_tool_is_rejected():

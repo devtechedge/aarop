@@ -155,6 +155,10 @@ class AgenticLoop:
             result, cost = self.actor.act(task, state.context)
             state.cost_usd += cost
             state.scratchpad.append({"task": task, "result": result})
+            # A successful task leaves the queue; a failed task stays for retry.
+            failed = isinstance(result, dict) and "error" in result
+            if state.plan and not failed:
+                state.plan.pop(0)
             self._transition(state, Phase.OBSERVE, task=task.get("tool"))
 
     def _observe(self, state: LoopState) -> None:
@@ -162,11 +166,19 @@ class AgenticLoop:
         with span("observe", run_id=state.run_id):
             last = state.scratchpad[-1]["result"] if state.scratchpad else None
             anomaly = last is None or (isinstance(last, dict) and last.get("error"))
-            self._transition(state, Phase.REFLECT, anomaly=bool(anomaly))
+            if anomaly:
+                self._transition(state, Phase.ADAPT, anomaly=True)
+            elif state.plan:
+                self._transition(state, Phase.ACT, anomaly=False, remaining=len(state.plan))
+            else:
+                self._transition(state, Phase.REFLECT, anomaly=False)
 
     def _reflect(self, state: LoopState) -> None:
         """Self-critique against acceptance criteria via the verifier."""
         with span("reflect", run_id=state.run_id):
+            if state.plan:
+                self._transition(state, Phase.ACT, remaining=len(state.plan))
+                return
             verdict = self.verifier.verify(state.objective, state.scratchpad)
             state.confidence = verdict["confidence"]
             if verdict["accepted"]:
@@ -177,13 +189,13 @@ class AgenticLoop:
                 self._transition(state, Phase.ADAPT, reason=verdict["reason"])
 
     def _adapt(self, state: LoopState) -> None:
-        """Replan / retry with backoff / escalate to human-in-the-loop."""
+        """Retry a failed task, replan, or escalate to a human."""
         with span("adapt", run_id=state.run_id):
             reason = self.budget.exceeded(state.steps, state.cost_usd, state.elapsed())
             if reason:
                 self._transition(state, Phase.ESCALATED, note=f"budget: {reason}")
                 return
-            # Drop the failed task and replan from the remaining objective.
             if state.plan:
-                state.plan.pop(0)
-            self._transition(state, Phase.PLAN if state.plan else Phase.PERCEIVE)
+                self._transition(state, Phase.ACT, retry=True)
+            else:
+                self._transition(state, Phase.PLAN, replan=True)

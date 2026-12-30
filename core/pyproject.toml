@@ -1,6 +1,6 @@
 [project]
 name = "aarop"
-version = "0.1.0"
+version = "0.5.0"
 description = "Autonomous Agentic Reasoning & Orchestration Platform - agentic loop reference implementation"
 readme = "README.md"
 requires-python = ">=3.10"
