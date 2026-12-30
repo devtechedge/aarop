@@ -3,16 +3,32 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   core-tests:
-    name: Core engine (Python)
-    runs-on: ubuntu-latest
+    name: Core engine (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: core
@@ -32,8 +48,8 @@ jobs:
         run: python examples/run_demo.py --objective "calculate 21*2 + 8"
 
   web-demo:
-    name: unit · typecheck · e2e
-    runs-on: ubuntu-latest
+    name: unit · typecheck · build · e2e
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -52,11 +68,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Production dependency audit
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Unit tests
         run: npm test
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Production build
+        run: npm run build
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
